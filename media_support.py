@@ -83,6 +83,8 @@ def _web_album(html, expected_id=None):
         item = scope.get('webapp.video-detail', {}).get('itemInfo', {}).get('itemStruct', {})
         items = [item] if item else list(state.get('ItemModule', {}).values())
         for item in items:
+            if expected_id and str(item.get("id")) != expected_id:
+                continue
             photos = item.get('imagePost', {}).get('images', [])
             if photos:
                 images = [_media_url(p.get('imageURL', {})) for p in photos]
@@ -108,6 +110,22 @@ def tiktok_album(url):
             return album
         except Exception as error:
             logger.warning('TikTok embed extraction failed: %s', type(error).__name__)
+    # TikTok serves the full imagePost under /video/ even when /photo/
+    # contains only a shell. Rebuild the URL without any tracking parameters.
+    photo = re.fullmatch(r'/(@[\w.-]+)/photo/(\d+)/?', urlparse(url).path)
+    if photo:
+        author, item_id = photo.groups()
+        try:
+            response = requests.get(
+                f'https://www.tiktok.com/{author}/video/{item_id}',
+                timeout=12, allow_redirects=False,
+            )
+            response.raise_for_status()
+            album = _web_album(response.text, expected_id=item_id)
+            logger.info('TikTok album resolved via post detail: %s images', len(album['images']))
+            return album
+        except Exception as error:
+            logger.warning('TikTok post detail extraction failed: %s', type(error).__name__)
     # yt-dlp does not support TikTok photo posts. This public, keyless
     # resolver is used only for albums; no cookies or credentials are sent.
     # Render's datacenter traffic can receive an HTML anti-bot response to
